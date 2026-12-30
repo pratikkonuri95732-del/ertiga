@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#070B14"/>
+  <rect x="24" y="24" width="464" height="464" rx="76" stroke="#F5B700" stroke-width="6" stroke-opacity="0.35"/>
+  <!-- Road arc -->
+  <path d="M112 364C158 326 208 310 256 310C304 310 354 326 400 364" stroke="#F5B700" stroke-width="10" stroke-linecap="round" stroke-opacity="0.45"/>
+  <path d="M244 352H268" stroke="#F5B700" stroke-width="8" stroke-linecap="round"/>
+  <!-- Modern MPV silhouette -->
+  <path d="M98 286L114 236C122 212 142 194 168 188L244 176C274 171 312 174 342 186L386 206C404 214 416 230 420 248L426 286C428 298 418 308 406 308H112C100 308 94 298 98 286Z" fill="#0B1120" stroke="#F5B700" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Cabin windows -->
+  <path d="M150 228C156 214 168 206 184 203L236 196V242H144L150 228Z" fill="#F5B700" fill-opacity="0.88"/>
+  <path d="M254 195H312C330 196 346 202 360 212L382 228V242H254V195Z" fill="#F5B700" fill-opacity="0.88"/>
+  <!-- Wheels -->
+  <circle cx="166" cy="306" r="32" fill="#070B14" stroke="#F5B700" stroke-width="12"/>
+  <circle cx="166" cy="306" r="10" fill="#F5B700"/>
+  <circle cx="348" cy="306" r="32" fill="#070B14" stroke="#F5B700" stroke-width="12"/>
+  <circle cx="348" cy="306" r="10" fill="#F5B700"/>
+  <!-- Location pin accent -->
+  <path d="M256 90C234 90 216 107 216 128C216 153 256 188 256 188C256 188 296 153 296 128C296 107 278 90 256 90Z" fill="#F5B700"/>
+  <circle cx="256" cy="128" r="13" fill="#070B14"/>
+  <!-- Wordmark -->
+  <text x="256" y="424" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="60" letter-spacing="8">ERTIGA</text>
+  <text x="256" y="458" text-anchor="middle" fill="#F5B700" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="22" letter-spacing="7">TAXI RENTAL</text>
+</svg>

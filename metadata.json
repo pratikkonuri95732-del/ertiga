@@ -1,0 +1,6 @@
+{
+  "name": "ERTIGA TAXI RENTAL",
+  "description": "Offline-first taxi rental management application for customers, bookings, trips, billing, invoices, payments, expenses, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
