@@ -15,10 +15,13 @@ import { db, writeAuditLog } from '../db/database';
 import type { AppSettings } from '../types/models';
 import {
   clearSheetsAccessToken,
+  consumeGoogleRedirectResult,
+  formatGoogleAuthError,
   googleSignInForSheets,
+  googleSignInWithRedirect,
   googleSignOut,
   initGoogleAuth,
-  OWNER_GOOGLE_EMAIL,
+  OWNER_GOOGLE_EMAILS_LABEL,
   refreshSheetsAccessToken,
 } from '../lib/googleAuth';
 import {
@@ -55,6 +58,7 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [canTryRedirect, setCanTryRedirect] = useState(false);
 
   const [newSheetTitle, setNewSheetTitle] = useState('ERTIGA TAXI RENTAL - Data');
   const [sheetUrlInput, setSheetUrlInput] = useState('');
@@ -67,7 +71,29 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
 
   useEffect(() => {
     getLocalSyncCounts().then(setLocalCounts).catch(() => undefined);
+
+    let active = true;
+    consumeGoogleRedirectResult()
+      .then((res) => {
+        if (!active || !res) return;
+        setUser(res.user);
+        setAccessToken(res.accessToken);
+        setNeedsAuth(false);
+        setAuthNotice(null);
+        setCanTryRedirect(false);
+        setIsCheckingAuth(false);
+        toast('success', `Connected Google account: ${res.user.email || res.user.displayName}`);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const formatted = formatGoogleAuthError(err);
+        setAuthNotice(formatted.message);
+        setCanTryRedirect(formatted.canTryRedirect);
+        setIsCheckingAuth(false);
+      });
+
     const unsubscribe = initGoogleAuth((signedInUser, token) => {
+      if (!active) return;
       if (signedInUser) {
         setUser(signedInUser);
         setAccessToken(token);
@@ -79,12 +105,16 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
       }
       setIsCheckingAuth(false);
     });
-    return unsubscribe;
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [toast]);
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthNotice(null);
+    setCanTryRedirect(false);
     setApiError(null);
     try {
       const res = await googleSignInForSheets();
@@ -93,13 +123,23 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
       setNeedsAuth(false);
       toast('success', `Connected Google account: ${res.user.email || res.user.displayName}`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.toLowerCase().includes('access denied')) {
-        setAuthNotice(msg);
-      } else {
-        setAuthNotice('Sign-in was cancelled or blocked. Please allow pop-ups and try again.');
-      }
+      const formatted = formatGoogleAuthError(err);
+      setAuthNotice(formatted.message);
+      setCanTryRedirect(formatted.canTryRedirect);
     } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    setIsSigningIn(true);
+    setAuthNotice(null);
+    setApiError(null);
+    try {
+      await googleSignInWithRedirect(user?.email);
+    } catch (err) {
+      const formatted = formatGoogleAuthError(err);
+      setAuthNotice(formatted.message);
       setIsSigningIn(false);
     }
   };
@@ -117,18 +157,16 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
   const ensureAccessToken = async (): Promise<string | null> => {
     if (accessToken) return accessToken;
     setAuthNotice(null);
+    setCanTryRedirect(false);
     try {
       const res = await refreshSheetsAccessToken(user?.email);
       setUser(res.user);
       setAccessToken(res.accessToken);
       return res.accessToken;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      setAuthNotice(
-        msg.toLowerCase().includes('access denied')
-          ? msg
-          : 'Could not refresh Google Sheets permission. Please allow pop-ups and click Refresh Access to continue.'
-      );
+      const formatted = formatGoogleAuthError(err);
+      setAuthNotice(formatted.message);
+      setCanTryRedirect(formatted.canTryRedirect);
       return null;
     }
   };
@@ -136,6 +174,7 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
   const handleRefreshAccess = async () => {
     setBusyAction('refresh');
     setAuthNotice(null);
+    setCanTryRedirect(false);
     setApiError(null);
     try {
       const res = await refreshSheetsAccessToken(user?.email);
@@ -143,12 +182,9 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
       setAccessToken(res.accessToken);
       toast('success', 'Google Sheets access refreshed.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      setAuthNotice(
-        msg.toLowerCase().includes('access denied')
-          ? msg
-          : 'Permission refresh was cancelled or blocked. Please allow pop-ups and try again.'
-      );
+      const formatted = formatGoogleAuthError(err);
+      setAuthNotice(formatted.message);
+      setCanTryRedirect(formatted.canTryRedirect);
     } finally {
       setBusyAction(null);
     }
@@ -313,12 +349,22 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
             </div>
           )}
 
-          <div className="pt-1">
+          <div className="pt-1 flex flex-wrap items-center gap-3">
             <GoogleSignInButton onClick={handleSignIn} loading={isSigningIn} />
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={handleRedirectSignIn}
+              className={`${secondaryBtnClass} text-xs py-2.5 ${
+                canTryRedirect ? 'border-amber-500/60 text-amber-800 dark:text-[#F5B700]' : ''
+              }`}
+            >
+              <span>Sign in with Redirect (Mobile)</span>
+            </button>
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Owner access only ({OWNER_GOOGLE_EMAIL}). Other Google accounts are blocked automatically. Access tokens
+            Owner access only ({OWNER_GOOGLE_EMAILS_LABEL}). Other Google accounts are blocked automatically. Access tokens
             stay strictly in browser memory and refresh when needed, and you will always be asked to confirm before
             saving updates.
           </p>
@@ -383,15 +429,27 @@ export const GoogleSheetsPage: React.FC<Props> = ({ settings, toast }) => {
                 'You are still signed in. Google Sheets access refreshes automatically when you save, or click Refresh Access now.'}
             </span>
           </div>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={handleRefreshAccess}
-            className={`${secondaryBtnClass} text-xs py-1.5 px-3 shrink-0`}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
-            <span>{busyAction === 'refresh' ? 'Refreshing...' : 'Refresh Access'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canTryRedirect && (
+              <button
+                type="button"
+                disabled={busyAction !== null || isSigningIn}
+                onClick={handleRedirectSignIn}
+                className={`${secondaryBtnClass} text-xs py-1.5 px-3 border-amber-500/60 text-amber-800 dark:text-[#F5B700]`}
+              >
+                <span>Use Redirect</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleRefreshAccess}
+              className={`${secondaryBtnClass} text-xs py-1.5 px-3 shrink-0`}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
+              <span>{busyAction === 'refresh' ? 'Refreshing...' : 'Refresh Access'}</span>
+            </button>
+          </div>
         </div>
       )}
 

@@ -9,6 +9,7 @@ export type NavSection =
   | 'reports'
   | 'packages'
   | 'settings'
+  | 'firebase-cloud'
   | 'google-sheets'
   | 'backup';
 

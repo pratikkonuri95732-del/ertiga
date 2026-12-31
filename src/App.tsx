@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from './db/useLiveQuery';
 import {
   BarChart3,
+  Cloud,
   Database,
   FileSpreadsheet,
   FileText,
@@ -21,9 +22,14 @@ import {
   X,
 } from 'lucide-react';
 import { createDefaultSettings, db, initializeDatabase } from './db/database';
+import { subscribeStore } from './db/localStore';
+import { initGoogleAuth, isOwnerGoogleAccount, RETURN_TO_SHEETS_KEY } from './lib/googleAuth';
+import { testFirestoreConnection } from './lib/firestoreClient';
+import { getFirebaseAutoSync, pushAllLocalToFirestore } from './lib/firestoreSync';
 import type { NavSection } from './types/models';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { BrandLogo } from './components/BrandLogo';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PinLockScreen } from './components/PinLockScreen';
 import { ToastContainer, type ToastItem } from './components/UI';
@@ -38,6 +44,7 @@ import { ExpensesPage } from './pages/ExpensesPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { PackagesPage } from './pages/PackagesPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { FirebaseCloudPage } from './pages/FirebaseCloudPage';
 import { GoogleSheetsPage } from './pages/GoogleSheetsPage';
 import { BackupPage } from './pages/BackupPage';
 
@@ -52,13 +59,29 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentTyp
   { id: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
   { id: 'packages', label: 'Rental Packages', icon: Package },
   { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'firebase-cloud', label: 'Firebase Cloud', icon: Cloud },
   { id: 'google-sheets', label: 'Google Sheets', icon: FileSpreadsheet },
   { id: 'backup', label: 'Backup & Restore', icon: Database },
 ];
 
 export default function App() {
   const [ready, setReady] = useState(false);
-  const [section, setSection] = useState<NavSection>('dashboard');
+  const [section, setSection] = useState<NavSection>(() => {
+    try {
+      const target = sessionStorage.getItem(RETURN_TO_SHEETS_KEY);
+      if (target === '1' || target === 'google-sheets') {
+        sessionStorage.removeItem(RETURN_TO_SHEETS_KEY);
+        return 'google-sheets';
+      }
+      if (target === 'firebase-cloud') {
+        sessionStorage.removeItem(RETURN_TO_SHEETS_KEY);
+        return 'firebase-cloud';
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'dashboard';
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
   const [preselectedInvoiceId, setPreselectedInvoiceId] = useState<string | null>(null);
@@ -81,6 +104,51 @@ export default function App() {
       .catch(() => {
         setReady(true);
       });
+    void testFirestoreConnection();
+  }, []);
+
+  // Optional debounced auto-sync to Firebase Firestore when enabled by owner
+  useEffect(() => {
+    let ownerUid: string | null = null;
+    let ownerEmail: string | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let syncing = false;
+
+    const unsubscribeAuth = initGoogleAuth((user) => {
+      if (user && isOwnerGoogleAccount(user.email)) {
+        ownerUid = user.uid;
+        ownerEmail = user.email;
+      } else {
+        ownerUid = null;
+        ownerEmail = null;
+      }
+    });
+
+    const unsubscribeStore = subscribeStore(() => {
+      if (!ownerUid || !ownerEmail || !getFirebaseAutoSync() || syncing || !navigator.onLine) {
+        return;
+      }
+      if (timer) clearTimeout(timer);
+      const uid = ownerUid;
+      const email = ownerEmail;
+      timer = setTimeout(async () => {
+        if (!getFirebaseAutoSync() || syncing || !navigator.onLine) return;
+        syncing = true;
+        try {
+          await pushAllLocalToFirestore(uid, email);
+        } catch {
+          // Errors surface clearly on the Firebase Cloud page
+        } finally {
+          syncing = false;
+        }
+      }, 3000);
+    });
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsubscribeAuth();
+      unsubscribeStore();
+    };
   }, []);
 
   // Sync Tailwind v4 `.dark` class on <html>
@@ -357,6 +425,11 @@ export default function App() {
               navigate={navigate}
               toast={toast}
             />
+          )}
+          {section === 'firebase-cloud' && (
+            <ErrorBoundary>
+              <FirebaseCloudPage toast={toast} />
+            </ErrorBoundary>
           )}
           {section === 'google-sheets' && (
             <GoogleSheetsPage settings={settings} toast={toast} />

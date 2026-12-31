@@ -1,0 +1,266 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------
+    // Global Hardened Primitives
+    // -----------------------------------------------------------------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'pratikkonuri95732@gmail.com',
+          'angadibasavaraj445@gmail.com'
+        ];
+    }
+
+    function isOwnerPath(ownerUid) {
+      return isVerifiedOwner() && request.auth.uid == ownerUid;
+    }
+
+    // -----------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // -----------------------------------------------------------------
+    function isValidWorkspace(data, ownerUid) {
+      return data is map
+        && data.keys().hasAll(['ownerId', 'email', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'lastSyncedAt', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == ownerUid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.email in [
+          'pratikkonuri95732@gmail.com',
+          'angadibasavaraj445@gmail.com'
+        ]
+        && data.email == request.auth.token.email
+        && data.schemaVersion is number
+        && data.schemaVersion >= 1
+        && data.schemaVersion <= 100
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncRecord(data, ownerUid, docId, expectedEntityType) {
+      return data is map
+        && data.keys().hasAll(['ownerId', 'recordId', 'entityType', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'recordId', 'entityType', 'data', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == ownerUid
+        && data.recordId is string
+        && isValidId(data.recordId)
+        && data.recordId == docId
+        && data.entityType is string
+        && data.entityType == expectedEntityType
+        && data.data is map
+        && data.data.size() <= 80
+        && (!('clientUpdatedAt' in data) || (data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------
+    // Private Owner Workspace Root
+    // -----------------------------------------------------------------
+    match /owners/{ownerUid} {
+      allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+
+      allow create: if isOwnerPath(ownerUid)
+        && isValidId(ownerUid)
+        && isValidWorkspace(incoming(), ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerPath(ownerUid)
+        && isValidId(ownerUid)
+        && isValidWorkspace(incoming(), ownerUid)
+        && incoming().ownerId == existing().ownerId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSyncedAt', 'schemaVersion', 'updatedAt']);
+
+      allow delete: if false;
+
+      // Owner-isolated business collections (explicit match block per blueprint collection)
+      match /customers/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'customers')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'customers')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /vehicles/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'vehicles')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'vehicles')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /bookings/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'bookings')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'bookings')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /trips/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'trips')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'trips')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /invoices/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'invoices')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'invoices')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /payments/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'payments')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'payments')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /expenses/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'expenses')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'expenses')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /packages/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'packages')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'packages')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /settings/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'settings')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'settings')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /auditLogs/{docId} {
+        allow get: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwnerPath(ownerUid) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'auditLogs')
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId)
+          && isValidSyncRecord(incoming(), ownerUid, docId, 'auditLogs')
+          && incoming().ownerId == existing().ownerId && incoming().recordId == existing().recordId
+          && incoming().entityType == existing().entityType && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'clientUpdatedAt', 'updatedAt']);
+        allow delete: if isOwnerPath(ownerUid) && isValidId(ownerUid) && isValidId(docId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

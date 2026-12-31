@@ -1,0 +1,143 @@
+{
+  "entities": {
+    "OwnerWorkspace": {
+      "title": "Owner Workspace",
+      "description": "Metadata document for the verified owner's private ERTIGA TAXI RENTAL workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Verified email address of the owner."
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO timestamp of the most recent sync."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "description": "Numeric backup schema version."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace metadata was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace metadata was last updated."
+        }
+      },
+      "required": ["ownerId", "email", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "SyncRecord": {
+      "title": "Synced Business Record",
+      "description": "Owner-isolated record document holding native Firestore fields for a single taxi rental entity (customer, vehicle, booking, trip, invoice, payment, expense, package, settings, or auditLog). Binary blobs (base64 receipts/logos) and PIN hashes are excluded from cloud sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "recordId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Entity document identifier matching the path ID."
+        },
+        "entityType": {
+          "type": "string",
+          "enum": [
+            "customers",
+            "vehicles",
+            "bookings",
+            "trips",
+            "invoices",
+            "payments",
+            "expenses",
+            "packages",
+            "settings",
+            "auditLogs"
+          ],
+          "description": "Collection type of this business record."
+        },
+        "data": {
+          "type": "object",
+          "description": "Native Firestore map containing the entity fields (without large base64 images or PIN credentials)."
+        },
+        "clientUpdatedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Client ISO timestamp of the entity's last edit."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud document was last updated."
+        }
+      },
+      "required": ["ownerId", "recordId", "entityType", "data", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/owners/{ownerUid}": {
+      "schema": { "$ref": "#/entities/OwnerWorkspace" },
+      "description": "Private owner workspace metadata root."
+    },
+    "/owners/{ownerUid}/customers/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private customer records (PII isolated to owner UID and verified owner email)."
+    },
+    "/owners/{ownerUid}/vehicles/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private vehicle records."
+    },
+    "/owners/{ownerUid}/bookings/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private booking records."
+    },
+    "/owners/{ownerUid}/trips/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private trip records."
+    },
+    "/owners/{ownerUid}/invoices/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private invoice records."
+    },
+    "/owners/{ownerUid}/payments/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private payment and refund ledger records."
+    },
+    "/owners/{ownerUid}/expenses/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private business expense records (excluding local receipt images)."
+    },
+    "/owners/{ownerUid}/packages/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private rental package templates."
+    },
+    "/owners/{ownerUid}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private business and billing settings (excluding local PIN hash/salt and logo blobs)."
+    },
+    "/owners/{ownerUid}/auditLogs/{docId}": {
+      "schema": { "$ref": "#/entities/SyncRecord" },
+      "description": "Owner-private audit log entries."
+    }
+  }
+}
